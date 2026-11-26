@@ -2,7 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#161B33">
+<meta name="description" content="InstantDash turns any Excel, CSV or PDF file into a management dashboard in your browser.">
 <title>InstantDash — Choose Your Dashboard</title>
 <style>
   :root{
@@ -127,6 +129,11 @@
   .simple .card-go{color:var(--teal)}
   .advanced .card-go{color:var(--coral)}
 
+  .card:focus-visible{outline:3px solid var(--gold); outline-offset:3px}
+  .status{margin-top:22px; font-size:12px; color:var(--muted)}
+  .status b{font-weight:700}
+  .status.ok b{color:var(--mint)} .status.off b{color:var(--coral)}
+  @media (prefers-reduced-motion: reduce){ .card{transition:none} .card:hover{transform:none} }
   .footer-credit{
     margin-top:44px; font-size:11.5px; color:var(--muted); font-weight:500;
     position:relative; z-index:1;
@@ -153,7 +160,7 @@
     </div>
     <h1>Upload. Understand. Decide.</h1>
     <p class="tagline">Turn any Excel file into a management dashboard — right here on your device.</p>
-    <p class="sub">Choose the view that fits what you need right now. Both work entirely offline; nothing you upload ever leaves this device.</p>
+    <p class="sub">Choose the view that fits what you need right now. Your files are processed on this device and never uploaded. An internet connection is needed the first time, so the browser can store the chart libraries.</p>
 
     <div class="options">
       <a class="card simple" href="simple-dashboard.html">
@@ -170,9 +177,24 @@
         <div class="card-go">Open Advanced →</div>
       </a>
     </div>
+    <div class="status" id="status" role="status"></div>
   </div>
 
   <div class="footer-credit">Developed by Anil Sharma · Former General Manager, Central Bank of India</div>
 
+<script>
+  // Shows whether the dashboards can load their libraries right now.
+  (function(){
+    var el = document.getElementById('status');
+    function show(){
+      var on = navigator.onLine !== false;
+      el.className = 'status ' + (on ? 'ok' : 'off');
+      el.innerHTML = on
+        ? '<b>● Online</b> — dashboards will load normally.'
+        : '<b>● Offline</b> — dashboards open only if they were loaded once before on this device.';
+    }
+    window.addEventListener('online', show); window.addEventListener('offline', show); show();
+  })();
+</script>
 </body>
 </html>

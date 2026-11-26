@@ -1470,12 +1470,13 @@ function aggregate(rows, spec){
 
   // Cap the number of series so a stacked chart stays legible.
   let seriesKeys = [...seriesMap.keys()];
-  if (sCol && seriesKeys.length > 8){
+  const maxSeries = spec.maxSeries || 8;
+  if (sCol && seriesKeys.length > maxSeries){
     const totals = seriesKeys.map(k => {
       let t = 0; seriesMap.get(k).forEach(a => { const v = finish(a); if (typeof v === 'number') t += Math.abs(v); });
       return [k, t];
     }).sort((a,b) => b[1]-a[1]);
-    seriesKeys = totals.slice(0, 8).map(x => x[0]);
+    seriesKeys = totals.slice(0, maxSeries).map(x => x[0]);
   }
 
   const series = seriesKeys.map(sk => ({
@@ -1483,7 +1484,7 @@ function aggregate(rows, spec){
     data: labels.map(l => finish(seriesMap.get(sk).get(l)))
   }));
 
-  return {labels, series, truncated, granularity:gran};
+  return {labels, series, truncated, granularity:gran, seriesDropped: Math.max(0, seriesMap.size - series.length)};
 }
 
 /* Histogram: splits one numeric column into equal-width bins. */
@@ -1738,7 +1739,10 @@ function drawChart(spec){
         titleColor: th.text, bodyColor: th.text,
         borderColor: 'rgba(128,128,128,.3)', borderWidth:1, padding:10,
         callbacks:{ label: (c) => {
-          const raw = c.parsed && typeof c.parsed.y === 'number' ? c.parsed.y : (typeof c.parsed === 'number' ? c.parsed : c.raw);
+          const horiz = c.chart && c.chart.options && c.chart.options.indexAxis === 'y';
+          const raw = c.parsed && typeof c.parsed === 'object'
+            ? (horiz ? c.parsed.x : c.parsed.y)
+            : (typeof c.parsed === 'number' ? c.parsed : c.raw);
           const lbl = c.dataset.label ? c.dataset.label + ': ' : '';
           return lbl + (typeof raw === 'number' ? fmtFull(raw) : raw);
         }}
@@ -1970,7 +1974,8 @@ function dateFilter(col){
   const label = () => {
     const f = APP.filters[col.name];
     btn.className = f ? 'active' : '';
-    btn.innerHTML = `${esc(col.name)} <span class="pop-count">${f ? fmtDate(f.from) + ' → ' + fmtDate(f.to) : 'All dates'}</span> <span class="caret">▾</span>`;
+    const open = d => Math.abs(d.getTime()) > 8e12;
+    btn.innerHTML = `${esc(col.name)} <span class="pop-count">${f ? (open(f.from) ? 'Start' : fmtDate(f.from)) + ' → ' + (open(f.to) ? 'End' : fmtDate(f.to)) : 'All dates'}</span> <span class="caret">▾</span>`;
   };
   const apply = () => {
     if (!from.value && !to.value){ delete APP.filters[col.name]; }
@@ -2112,22 +2117,30 @@ function renderPivot(){
   const out = $('pivotTable');
   if (!rowCol){ out.innerHTML = '<tbody><tr><td style="padding:16px;color:var(--muted)">This file has no column that can be used as pivot rows.</td></tr></tbody>'; return; }
 
-  const res = aggregate(APP.filtered, {x:rowCol, y:valCol === '__count__' ? null : valCol, agg, series:colCol || null, topN: 50});
+  const res = aggregate(APP.filtered, {x:rowCol, y:valCol === '__count__' ? null : valCol, agg, series:colCol || null, topN: 50, maxSeries: 40});
   const colLabels = res.series.map(s => s.label);
 
-  // Column totals + grand total
+  // Totals only make sense for Sum and Count. Adding up averages, minimums or
+  // distinct counts gives a number that means nothing, so those show a dash.
+  const additive = agg === 'sum' || agg === 'count';
   const colTotals = colLabels.map((_, si) => res.series[si].data.reduce((a,b) => a + (b || 0), 0));
   const grand = colTotals.reduce((a,b) => a+b, 0);
+  const tot = v => additive ? fmtFull(v) : '—';
 
   const head = `<thead><tr><th>${esc(rowCol)}</th>${colLabels.map(l => `<th style="text-align:right">${esc(l)}</th>`).join('')}<th style="text-align:right">Total</th></tr></thead>`;
   const body = res.labels.map((lab, i) => {
     let rowTotal = 0;
     const cells = res.series.map(s => { const v = s.data[i]; if (typeof v === 'number') rowTotal += v; return `<td class="num">${v == null ? '—' : fmtFull(v)}</td>`; }).join('');
-    return `<tr><td><b>${esc(lab)}</b></td>${cells}<td class="num total">${fmtFull(rowTotal)}</td></tr>`;
+    return `<tr><td><b>${esc(lab)}</b></td>${cells}<td class="num total">${tot(rowTotal)}</td></tr>`;
   }).join('');
-  const foot = `<tr class="total"><td>Total</td>${colTotals.map(t => `<td class="num">${fmtFull(t)}</td>`).join('')}<td class="num">${fmtFull(grand)}</td></tr>`;
+  const foot = `<tr class="total"><td>Total</td>${colTotals.map(t => `<td class="num">${tot(t)}</td>`).join('')}<td class="num">${tot(grand)}</td></tr>`;
+  const notes = [];
+  if (res.truncated) notes.push(`${res.truncated} smaller rows are bundled into “Others”.`);
+  if (res.seriesDropped) notes.push(`${res.seriesDropped} smaller columns are not shown, so totals exclude them.`);
+  if (!additive) notes.push('Totals are not shown for this aggregation.');
+  const noteRow = notes.length ? `<tr><td colspan="${colLabels.length + 2}" style="color:var(--muted);font-size:11.5px;white-space:normal">${esc(notes.join(' '))}</td></tr>` : '';
 
-  out.innerHTML = head + '<tbody>' + body + foot + '</tbody>';
+  out.innerHTML = head + '<tbody>' + body + foot + noteRow + '</tbody>';
 }
 
 /* =====================================================================
@@ -2313,9 +2326,9 @@ function wireRest(){
     setTimeout(() => rebuildFromAoa(), 30);
   };
   $('resetFiltersBtn').onclick = () => { APP.filters = {}; buildFilterBar(); applyFiltersAndRedraw(); toast('Filters reset'); };
-  $('tableSearch').oninput = (e) => { APP.search = e.target.value.trim(); APP.page = 0; renderTable(); };
+  let st; $('tableSearch').oninput = (e) => { const v = e.target.value.trim(); clearTimeout(st); st = setTimeout(() => { APP.search = v; APP.page = 0; renderTable(); }, 220); };
   $('prevPage').onclick = () => { if (APP.page > 0){ APP.page--; renderTable(); } };
-  $('nextPage').onclick = () => { APP.page++; renderTable(); };
+  $('nextPage').onclick = () => { APP.page++; renderTable(); };  // renderTable clamps to the last page
   $('exportCsvBtn').onclick = exportCSV;
   $('printBtn').onclick = () => { document.querySelectorAll('details.panel').forEach(d => d.open = true); setTimeout(() => window.print(), 120); };
   // Share the ENTIRE dashboard as a self-contained HTML snapshot.
@@ -2479,7 +2492,7 @@ function wireRest(){
 (function start(){
   if (typeof XLSX === 'undefined' || typeof Chart === 'undefined'){
     document.getElementById('dropZone').insertAdjacentHTML('afterbegin',
-      '<div class="alert">The chart and spreadsheet libraries didn’t load. Connect to the internet once so they can be cached, then reload this page.</div>');
+      '<div class="alert">The chart and spreadsheet libraries didn’t load. This page needs an internet connection the first time it is opened, so the browser can store them. Connect, then reload.</div>');
   }
   if (window.Chart){
     Chart.defaults.font.family = "-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif";
